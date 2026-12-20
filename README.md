@@ -31,6 +31,29 @@ MUJOCO_GL=glfw python go2_viewer.py
 | Page Up / Page Down | 升高 / 降低目标机身高度，每次 5 mm |
 | 空格 / Enter / Backspace | 停车 / 暂停或恢复 / 复位 |
 
+### SSH 下看到 Go2 但窗口疑似卡住
+
+在同一个已激活环境的 SSH 终端按 Ctrl+C 停掉旧程序，依次执行以下命令。
+
+```bash
+python desktop.py --check
+MUJOCO_GL=glfw python -u go2_viewer.py --lite --diagnose
+```
+
+第一条不打开窗口，验证站立、前进和制动。第二条仍用官方 Viewer，默认收起侧栏、关闭灯光投影并将 Python 向 Viewer 同步状态的频率限制为每秒最多 12 次。它不改变 MPC 或 WBC 的仿真步长。窗口可能继续按独立的刷新频率绘图，远程显示速度仍取决于 X11 连接。
+
+初始站立时机身几乎不动，观察 Go2 上方的仿真时间。用鼠标点击三维视图，按一次 ↑，约一秒后按空格。诊断模式每两秒打印一次状态，按键另有回显。
+
+| 现象 | 如何判断 |
+| --- | --- |
+| 窗口时间前进，按 ↑ 后出现 `[key] code=265` | 主循环已收到前进指令，空格对应 32 |
+| 终端 `sim` 增长而窗口时间不变 | 优先检查图形刷新和 X11 链路，可先缩小窗口 |
+| `sim` 增长，按方向键后 `keys` 仍不变 | 确认焦点在三维视图，检查本地窗口管理器是否拦截按键 |
+| 显示 PAUSED 或 FAULT | 分别用 Enter 继续或 Backspace 复位 |
+| 长时间没有新输出 | 诊断模式在连续约 15 秒无进度时尝试打印 Python 调用栈，保留终端末尾信息用于定位 |
+
+`rate` 为仿真时间与实际时间之比，`sync` 表示每秒完成的同步次数，`max_wait` 为报告周期内最长一次场景加锁、更新与同步的总耗时。同步次数无法直接反映本机看到的画面帧率。
+
 ## 在 Ubuntu 桌面运行自定义 GLFW 窗口
 
 [desktop.py](desktop.py) 直接使用当前 Python 环境里的 MuJoCo 和 GLFW，不需要浏览器、ROS 或单独启动 simulate。请从图形桌面的终端运行。如果已克隆仓库，在项目目录中执行 `git pull --ff-only`，跳过前两行。

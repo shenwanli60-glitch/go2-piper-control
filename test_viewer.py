@@ -5,7 +5,7 @@ import unittest
 import glfw
 import numpy as np
 
-from go2_viewer import Teleop
+from go2_viewer import Teleop, prepare_model
 from robot import Robot
 
 
@@ -38,6 +38,27 @@ class ViewerTest(unittest.TestCase):
         self.assertEqual(self.robot.iter, 0)
         self.assertEqual(self.robot.d.time, 0)
         np.testing.assert_allclose(self.robot.cmd, [0, 0, 0, 0.32])
+
+    def test_label_clock_and_key_count(self):
+        text = self.teleop.label()
+        for _ in range(100):
+            self.robot.step()
+        self.assertNotEqual(self.teleop.label(), text)
+        self.key(glfw.KEY_UP, glfw.KEY_SPACE)
+        self.assertEqual(self.teleop.key_count, 2)
+        self.assertEqual(self.teleop.last_key, glfw.KEY_SPACE)
+        self.key(glfw.KEY_ENTER)
+        self.assertIn("PAUSED", self.teleop.label())
+
+    def test_lite_keeps_motion(self):
+        lite = Robot(prepare_model(True))
+        self.assertFalse(np.any(lite.m.light_castshadow))
+        for b in (lite, self.robot):
+            b.cmd[:3] = [0.25, 0.1, 0.35]
+            for _ in range(500):
+                b.step()
+            self.assertFalse(b.bad)
+        np.testing.assert_allclose(lite.d.qpos, self.robot.d.qpos, atol=1e-5)
 
     def test_limits(self):
         for _ in range(50):
