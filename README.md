@@ -1,10 +1,37 @@
 # Go2–PiPER Control
 
-用 MuJoCo 原生渲染窗口或浏览器操纵 Unitree Go2。当前版本实现了四足底盘的分层全身控制，支持站立、对角小跑、侧移、转弯和机身高度调节。PiPER 机械臂尚未接入。
+用 MuJoCo 官方 Viewer、自定义 GLFW 窗口或浏览器操纵 Unitree Go2。当前版本实现了四足底盘的分层全身控制，支持站立、对角小跑、侧移、转弯和机身高度调节。PiPER 机械臂尚未接入。
 
 **仅供平地仿真。** 本项目没有真机通信接口，控制参数没有在硬件上验证。
 
-## 在 Ubuntu 桌面运行 MuJoCo 原生窗口
+## 用 MuJoCo 官方 Viewer 操纵 Go2
+
+[go2_viewer.py](go2_viewer.py) 用 [mujoco.viewer.launch_passive](https://mujoco.readthedocs.io/en/3.3.7/python.html#passive-viewer) 打开官方界面。Python 控制器负责推进仿真，Viewer 负责显示、视角和交互。无需运行 app.py，也不使用网页端口。测试版本为 MuJoCo 3.3.7。
+
+**本机运行**　已安装仓库依赖时，在图形桌面终端进入项目目录，执行 `python go2_viewer.py`。首次使用时先在独立 Python 环境执行 `python -m pip install -r requirements.txt`。
+
+**SSH 远程运行**　在本机 Ubuntu 图形桌面新开终端，用 `ssh -X user@server` 登录可信服务器，用户名和主机名替换为自己的。已有私钥、主机别名或端口选项可以沿用。请在这个新会话中进入项目目录并激活原来的 Python 环境，然后执行以下命令。
+
+```bash
+echo "$DISPLAY"
+git pull --ff-only
+MUJOCO_GL=glfw python go2_viewer.py
+```
+
+- 远程 DISPLAY 通常类似 `localhost:10.0`。若为空，请先检查本机是否有图形显示、服务器是否允许 X11 转发，以及服务器上 `command -v xauth` 是否有输出。不要手动把 DISPLAY 设为 :0。
+- Viewer 需要可用的 OpenGL 上下文。若 GLX 初始化失败，可在同一 SSH 会话尝试 `LIBGL_ALWAYS_SOFTWARE=1 MUJOCO_GL=glfw python go2_viewer.py`。若环境不支持 X11 或 GLX，可在有图形桌面的主机运行。远程画面刷新速度受网络和渲染性能影响。
+- 仿真开始后点击三维区域，点按方向键增减目标速度。**松键后保持指令，按空格停车。** 例如按三次 ↑，目标前向速度为 0.30 m/s。再按两次逗号，目标偏航角速度为 0.50 rad/s。界面上方的 Cmd 标签显示指令值。
+- 官方被动模式的运行循环由 Python 管理。用 Enter 暂停或继续，Backspace 同时复位仿真和控制器。关闭窗口退出。
+
+| 官方 Viewer 按键 | 效果 |
+| --- | --- |
+| ↑ / ↓ | 增减前向速度，每次 0.10 m/s，可倒退 |
+| ← / → | 向左 / 右调整侧向速度，每次 0.10 m/s |
+| 英文逗号 / 句号 | 向左 / 右调整偏航角速度，每次 0.25 rad/s |
+| Page Up / Page Down | 升高 / 降低目标机身高度，每次 5 mm |
+| 空格 / Enter / Backspace | 停车 / 暂停或恢复 / 复位 |
+
+## 在 Ubuntu 桌面运行自定义 GLFW 窗口
 
 [desktop.py](desktop.py) 直接使用当前 Python 环境里的 MuJoCo 和 GLFW，不需要浏览器、ROS 或单独启动 simulate。请从图形桌面的终端运行。如果已克隆仓库，在项目目录中执行 `git pull --ff-only`，跳过前两行。
 
