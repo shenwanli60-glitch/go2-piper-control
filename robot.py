@@ -38,9 +38,11 @@ def swing(start, end, u):
 
 
 class Robot:
-    def __init__(self):
-        self.m = m = mj.MjModel.from_xml_path(
-            str(Path(__file__).parent / "model/go2.xml")
+    def __init__(self, model=None):
+        self.m = m = (
+            model
+            if model is not None
+            else mj.MjModel.from_xml_path(str(Path(__file__).parent / "model/go2.xml"))
         )
         self.d = mj.MjData(m)
         self.feet = np.array([m.geom(s).id for s in LEGS])
@@ -50,6 +52,13 @@ class Robot:
         self.M = np.empty((18, 18))
         self.ticks = round(PERIOD / m.opt.timestep)
         self.reset()
+        # The dense inertia API changed across MuJoCo releases.
+        try:
+            mj.mj_fullM(m, self.d, self.M)
+            self._full_m_uses_data = True
+        except TypeError:
+            mj.mj_fullM(m, self.M, self.d.qM)
+            self._full_m_uses_data = False
 
     def reset(self):
         m, d = self.m, self.d
@@ -162,7 +171,10 @@ class Robot:
                 target, tv, ta = swing(self.start[j], self.end[j], s)
                 task[j] = ta + 1600 * (target - p) + 65 * (tv - vs)
         # Floating-base dynamics and all 12 foot acceleration tasks determine qdd.
-        mj.mj_fullM(m, self.M, d.qM)
+        if self._full_m_uses_data:
+            mj.mj_fullM(m, d, self.M)
+        else:
+            mj.mj_fullM(m, self.M, d.qM)
         load = d.qfrc_bias - d.qfrc_passive - jac.T @ self.forces.ravel()
         A = np.vstack([self.M[:6], jac])
         rhs = np.concatenate([-load[:6], task.ravel() - jd @ d.qvel])
