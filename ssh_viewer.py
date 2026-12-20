@@ -20,11 +20,14 @@ import mujoco as mj
 import numpy as np
 
 from desktop import native_model
+from tuning import COUNT, DEFAULTS, Panel, Settings
 
 # One pipe write per state: generation + flags, time, qpos, qvel, ctrl, cmd.
 # The short marker allows the client to skip a shell's login banner.
-MAGIC = b"GO2!"
-FRAME = struct.Struct("<4sId53f")
+MAGIC = b"GO2T"
+FRAME = struct.Struct(f"<4sId{53 + COUNT}f")
+TUNE = 255
+PARAMS = struct.Struct(f"<{COUNT}f")
 KEYS = (
     0,
     glfw.KEY_UP,
@@ -38,6 +41,7 @@ KEYS = (
     glfw.KEY_SPACE,
     glfw.KEY_ENTER,
     glfw.KEY_BACKSPACE,
+    glfw.KEY_HOME,
 )
 PERIOD = 0.020
 
@@ -45,7 +49,37 @@ PERIOD = 0.020
 def encode(robot, paused, epoch):
     d = robot.d
     flags = (epoch << 2) | int(paused) | (2 if robot.bad else 0)
-    return FRAME.pack(MAGIC, flags, d.time, *d.qpos, *d.qvel, *d.ctrl, *robot.cmd)
+    return FRAME.pack(
+        MAGIC, flags, d.time, *d.qpos, *d.qvel, *d.ctrl[-12:], *robot.active, *robot.cmd
+    )
+
+
+class Commands:
+    """Decode the byte stream even when SSH splits or joins parameter packets."""
+
+    def __init__(self):
+        self.pending = bytearray()
+        self.epoch = 0
+
+    def feed(self, incoming, ctl):
+        self.pending.extend(incoming)
+        while self.pending:
+            code = self.pending[0]
+            if code == TUNE:
+                if len(self.pending) < 1 + PARAMS.size:
+                    break
+                raw = PARAMS.unpack_from(self.pending, 1)
+                del self.pending[: 1 + PARAMS.size]
+                if np.isfinite(raw).all():
+                    ctl.b.set_tuning(Settings.parse(raw))
+            else:
+                del self.pending[0]
+                if 0 < code < len(KEYS):
+                    key = KEYS[code]
+                    if key == glfw.KEY_BACKSPACE:
+                        self.epoch += 1
+                    ctl.events.put(key)
+                    ctl.process()
 
 
 class Playback:
@@ -56,10 +90,15 @@ class Playback:
         self.frames = deque(maxlen=6)
         self.last_rx = 0.0
         self.cursor = 0.0
+        self.active = DEFAULTS
 
     def feed(self, raw, now):
         self.pending.extend(raw)
         while len(self.pending) >= FRAME.size:
+            if self.pending.startswith(b"GO2!"):
+                raise SystemExit(
+                    "Update the server repo with git pull --ff-only before using the tuning panel."
+                )
             if not self.pending.startswith(MAGIC):
                 start = self.pending.find(MAGIC)
                 if start < 0:
@@ -78,6 +117,7 @@ class Playback:
                 self.cursor = t
             self.frames.append((flags, t, state))
             self.last_rx = now
+            self.active = Settings.parse(state[49:-4])
 
     def display(self, m, d, now):
         flags, t, x = self.frames[-1]
@@ -96,7 +136,7 @@ class Playback:
             mj.mj_differentiatePos(m, v, dt, a[:19], b[:19])
             mj.mj_integratePos(m, d.qpos, v, u * dt)
             d.qvel[:] += u * (b[19:37] - d.qvel)
-        d.ctrl[:] = a[37:49]
+        d.ctrl[-12:] = a[37:49]
         d.time = self.cursor
         mj.mj_forward(m, d)
         if now - self.last_rx > 0.6:
@@ -117,7 +157,7 @@ def serve():
     robot = Robot()
     ctl = Teleop(robot)
     dt = robot.m.opt.timestep
-    epoch = 0
+    commands = Commands()
     budget = 0.0
     last = sent = contact = time.monotonic()
     while True:
@@ -128,13 +168,7 @@ def serve():
             if not incoming:
                 return
             contact = now
-            for code in incoming:
-                if 0 < code < len(KEYS):
-                    key = KEYS[code]
-                    if key == glfw.KEY_BACKSPACE:
-                        epoch += 1
-                    ctl.events.put(key)
-            ctl.process()
+            commands.feed(incoming, ctl)
         if now - contact > 0.75:
             robot.cmd[:3] = 0
         if now - contact > 8:
@@ -155,7 +189,7 @@ def serve():
             sent += max(1, int((now - sent) / PERIOD)) * PERIOD
             # A slow SSH reader must not block the physics loop.
             if select.select([], [1], [], 0)[1]:
-                os.write(1, encode(robot, ctl.paused, epoch))
+                os.write(1, encode(robot, ctl.paused, commands.epoch))
 
 
 def ssh_command(args):
@@ -187,8 +221,9 @@ def ssh_command(args):
 def show(proc):
     import mujoco.viewer
 
-    m = native_model()
+    m = native_model(tuning=True)
     d = mj.MjData(m)
+    panel = Panel(d)
     rx = Playback()
     events = SimpleQueue()
     src = proc.stdout.fileno()
@@ -212,7 +247,7 @@ def show(proc):
         flush=True,
     )
     with mujoco.viewer.launch_passive(
-        m, d, key_callback=events.put, show_right_ui=False
+        m, d, key_callback=events.put, show_right_ui=True, show_left_ui=False
     ) as view:
         with view.lock():
             view.cam.azimuth = 118
@@ -231,6 +266,7 @@ def show(proc):
             )
             view.user_scn.ngeom = 1
         heartbeat = 0.0
+        tune = None
         while view.is_running():
             start = time.monotonic()
             receive(0)
@@ -242,6 +278,14 @@ def show(proc):
                 key = events.get()
                 if key in KEYS and key and now - rx.last_rx <= 0.6:
                     codes.append(KEYS.index(key))
+                    if key in (glfw.KEY_HOME, glfw.KEY_BACKSPACE):
+                        d.ctrl[:COUNT] = DEFAULTS
+                        panel.desired = DEFAULTS
+                        tune = None
+            if tune is not None and now - rx.last_rx <= 0.6:
+                codes.append(TUNE)
+                codes.extend(PARAMS.pack(*tune))
+                tune = None
             if codes or now >= heartbeat:
                 # Stop if packets from the server stall, even if upstream still works.
                 if now - rx.last_rx > 0.6:
@@ -252,8 +296,11 @@ def show(proc):
             with view.lock():
                 view.cam.lookat[:2] = d.qpos[:2]
                 label.pos[:] = d.qpos[:3] + [0, 0, 0.24]
-                label.label = text
+                label.label = panel.status(text, rx.active)
             view.sync()
+            values = panel.read()
+            if values is not None:
+                tune = values
             time.sleep(max(0, 1 / 60 - (time.monotonic() - start)))
 
 

@@ -4,8 +4,10 @@ import numpy as np
 import osqp
 from scipy import sparse
 
+from tuning import DEFAULTS
+
 PERIOD = 0.04
-N = 10
+N = DEFAULTS.horizon
 
 
 def skew(v):
@@ -16,25 +18,40 @@ def skew(v):
 class ForceMPC:
     """Optimize all 4 x 3 ground reaction forces for each of N intervals."""
 
-    def __init__(self, mass):
+    def __init__(self, mass, settings=DEFAULTS):
         self.mass = mass
         self.qp = None
-        mu = 0.45  # inscribed friction pyramid, per horizontal component
+        N = self.n = settings.horizon
+        mu = self.mu = settings.mu
         face = [[0, 0, 1], [1, 0, -mu], [-1, 0, -mu], [0, 1, -mu], [0, -1, -mu]]
         self.A = sparse.kron(sparse.eye(4 * N), face, format="csc")
         self.lb = np.tile([0, -np.inf, -np.inf, -np.inf, -np.inf], N * 4)
         self.weights = np.tile(
-            [180.0, 180, 1400, 340, 340, 125, 35, 35, 70, 5, 5, 4], N
+            [
+                settings.xy,
+                settings.xy,
+                1400,
+                settings.tilt,
+                settings.tilt,
+                125,
+                35,
+                35,
+                70,
+                5,
+                5,
+                4,
+            ],
+            N,
         )
         self.weights[-12:] *= 3.0
         self.rows, self.cols = np.tril_indices(N * 12)
         self.last_ms = 0.0
         self.iterations = 0
 
-    def plan(self, x, target, contacts, arms, inertia):
+    def plan(self, x, target, contacts, arms, inertia, dt=PERIOD):
         # x = [p, small attitude errors, v, omega]. Affine acceleration B*f + g.
         # Eliminate states by rolling out the discrete double integrator.
-        dt = PERIOD
+        N = self.n
         S = np.zeros((N, 12, N, 12))
         drift = np.empty((N, 12))
         invI = np.linalg.inv(inertia)

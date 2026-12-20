@@ -7,6 +7,7 @@ import mujoco as mj
 import numpy as np
 
 from mpc import PERIOD, ForceMPC, N
+from tuning import COUNT, DEFAULTS, Settings
 
 LEGS = ("FL", "FR", "RL", "RR")
 NOMINAL = np.array([[0.203, 0.15], [0.203, -0.15], [-0.183, 0.15], [-0.183, -0.15]])
@@ -24,13 +25,11 @@ def wrap(a):
     return (a + pi) % (2 * pi) - pi
 
 
-def swing(start, end, u):
+def swing(start, end, u, T=PERIOD * SWING, lift=DEFAULTS.lift):
     # Quintic horizontal interpolation and independent smooth vertical arch.
-    T = PERIOD * SWING
     p = start + (end - start) * (10 * u**3 - 15 * u**4 + 6 * u**5)
     v = (end - start) * (30 * u**2 - 60 * u**3 + 30 * u**4) / T
     a = (end - start) * (60 * u - 180 * u**2 + 120 * u**3) / T**2
-    lift = 0.045
     p[2] += lift * 16 * u * u * (1 - u) ** 2
     v[2] += lift * 32 * u * (1 - u) * (1 - 2 * u) / T
     a[2] += lift * 32 * (1 - 6 * u + 6 * u * u) / T**2
@@ -50,7 +49,10 @@ class Robot:
         self.J = np.empty((12, 18))
         self.Jd = np.empty_like(self.J)
         self.M = np.empty((18, 18))
-        self.ticks = round(PERIOD / m.opt.timestep)
+        self.panel = m.nu == 12 + COUNT
+        if not self.panel and m.nu != 12:
+            raise ValueError("Expected twelve Go2 motors")
+
         self.reset()
         # The dense inertia API changed across MuJoCo releases.
         try:
@@ -63,6 +65,10 @@ class Robot:
     def reset(self):
         m, d = self.m, self.d
         mj.mj_resetData(m, d)
+        self.requested = self.active = DEFAULTS
+        self.set_tuning(DEFAULTS)
+        self._clock()
+        self.next_plan = self.stage_start = 0
         self.mpc = ForceMPC(m.body_mass.sum())
         d.qpos[:7] = [0, 0, H0, 1, 0, 0, 0]
         angle = np.arccos((H0 - 0.022) / 0.426)
@@ -82,6 +88,32 @@ class Robot:
         self.bad = ""
         self.sat = 0
 
+    def set_tuning(self, settings):
+        self.requested = Settings.parse(settings)
+        if self.panel:
+            self.d.ctrl[:COUNT] = self.requested
+
+    def _clock(self):
+        # Distribute integer 2 ms ticks over six stages per half-cycle.
+        half = round(self.active.cycle / (2 * self.m.opt.timestep))
+        self.edges = np.rint(np.linspace(0, half, 7)).astype(int)
+        self.period = self.active.cycle / CYCLE
+        self.flight = self.edges[SWING] * self.m.opt.timestep
+
+    def _apply_tuning(self):
+        old = self.active
+        updated = self.requested
+        if updated == old:
+            return
+        # Don't change the vertical target or flight time midway through a swing.
+        if self.phase >= 0 and self.phase % 6 != SWING:
+            updated = updated._replace(cycle=old.cycle, lift=old.lift)
+        if updated[:4] != old[:4]:
+            self.mpc = ForceMPC(self.m.body_mass.sum(), updated)
+        self.active = updated
+        if updated.cycle != old.cycle:
+            self._clock()
+
     def pose(self):
         R = self.d.xmat[1].reshape(3, 3)
         return R, np.array(
@@ -95,7 +127,7 @@ class Robot:
     def plan(self):
         d = self.d
         R, rpy = self.pose()
-        delta = np.array([0.045, 0.035, 0.105, 0.004])
+        delta = np.array([0.045, 0.035, 0.105, 0.004]) * (self.period / PERIOD)
         self.filtered += np.clip(self.cmd - self.filtered, -delta, delta)
         u, v, w, height = self.filtered
         moving = np.linalg.norm([u, v, 0.18 * w]) > 0.003
@@ -105,6 +137,12 @@ class Robot:
                 self.phase = -1
         elif moving:
             self.phase = 11
+        self._apply_tuning()
+        N = self.active.horizon
+        period = self.period
+        slot = max(self.phase, 0) % 6
+        self.stage_start = self.iter
+        self.next_plan = self.iter + int(self.edges[slot + 1] - self.edges[slot])
         cur = rpy[2]
         yawR = rz(cur)
         vel = yawR[:2, :2] @ [u, v]
@@ -123,14 +161,14 @@ class Robot:
         for j in range(4):
             if not self.stance[j] and self.leg_phase[j] == 0:
                 self.start[j] = feet[j]
-                self.end[j] = self.landing(j, SWING * PERIOD, cur, w, vel)
+                self.end[j] = self.landing(j, self.flight, cur, w, vel)
         yaw0 = rz(cur)
         x = np.r_[d.qpos[:3], yaw0 @ [*rpy[:2], 0], d.qvel[:3], R @ d.qvel[3:6]]
         target = np.zeros((N, 12))
         arms = np.empty((N, 4, 3))
         fp = feet.copy()
         for k in range(N):
-            t = (k + 1) * PERIOD
+            t = (k + 1) * period
             target[k, :3] = [*(self.xy + t * vel), height]
             target[k, 5] = self.yaw - cur + w * t
             target[k, 6:8] = vel
@@ -140,16 +178,18 @@ class Robot:
                     fp[j] = (
                         self.end[j]
                         if k <= SWING and not self.stance[j]
-                        else self.landing(j, k * PERIOD, cur, w, vel)
+                        else self.landing(j, k * period, cur, w, vel)
                     )
-            arms[k] = fp - d.subtree_com[1] - np.r_[vel * k * PERIOD, 0]
+            arms[k] = fp - d.subtree_com[1] - np.r_[vel * k * period, 0]
         inertia = yawR @ np.diag([0.088, 0.34, 0.49]) @ yawR.T
-        self.forces, self.pred = self.mpc.plan(x, target, contacts, arms, inertia)
-        self.xy += PERIOD * vel
-        self.yaw += PERIOD * w
+        self.forces, self.pred = self.mpc.plan(
+            x, target, contacts, arms, inertia, period
+        )
+        self.xy += period * vel
+        self.yaw += period * w
 
     def landing(self, j, flight, yaw, w, vel):
-        dt = flight + 0.5 * PERIOD * (CYCLE - SWING)
+        dt = flight + 0.5 * self.period * (CYCLE - SWING)
         offset = rz(yaw + w * dt)[:2, :2] @ NOMINAL[j]
         xy = self.d.qpos[:2] + offset + dt * vel + 0.055 * (self.d.qvel[:2] - vel)
         return np.r_[xy, 0.0215]
@@ -167,9 +207,15 @@ class Robot:
             if self.stance[j]:
                 task[j] = -40 * vs
             else:
-                s = (self.leg_phase[j] + (self.iter % self.ticks) / self.ticks) / SWING
-                target, tv, ta = swing(self.start[j], self.end[j], s)
-                task[j] = ta + 1600 * (target - p) + 65 * (tv - vs)
+                s = (
+                    self.edges[self.leg_phase[j]] + self.iter - self.stage_start
+                ) / self.edges[SWING]
+                target, tv, ta = swing(
+                    self.start[j], self.end[j], s, self.flight, self.active.lift
+                )
+                task[j] = (
+                    ta + self.active.kp * (target - p) + self.active.kd * (tv - vs)
+                )
         # Floating-base dynamics and all 12 foot acceleration tasks determine qdd.
         if self._full_m_uses_data:
             mj.mj_fullM(m, d, self.M)
@@ -180,16 +226,16 @@ class Robot:
         rhs = np.concatenate([-load[:6], task.ravel() - jd @ d.qvel])
         acc = np.linalg.solve(A, rhs)
         effort = self.M[6:] @ acc + load[6:]
-        limits = m.actuator_ctrlrange
-        d.ctrl[:] = np.clip(effort, limits[:, 0], limits[:, 1])
-        self.sat += int(np.max(np.abs(effort - d.ctrl)) > 1e-6)
+        limits = m.actuator_ctrlrange[-12:]
+        d.ctrl[-12:] = np.clip(effort, limits[:, 0], limits[:, 1])
+        self.sat += int(np.max(np.abs(effort - d.ctrl[-12:])) > 1e-6)
 
     def step(self):
         if self.bad:
             return
         m, d = self.m, self.d
         mj.mj_step1(m, d)
-        if self.iter % self.ticks == 0:
+        if self.iter >= self.next_plan:
             self.plan()
         self.wbc()
         mj.mj_step2(m, d)

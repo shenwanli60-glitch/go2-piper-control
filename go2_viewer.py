@@ -18,6 +18,7 @@ import numpy as np
 
 from desktop import native_model
 from robot import Robot
+from tuning import DEFAULTS, Panel
 
 # The passive viewer only sends key presses, not releases. Tap to adjust
 # setpoints. Avoid letter keys already bound to MuJoCo display flags.
@@ -58,6 +59,8 @@ class Teleop:
             self.last_key = key
             if key == glfw.KEY_BACKSPACE:
                 self.reset()
+            elif key == glfw.KEY_HOME:
+                self.b.set_tuning(DEFAULTS)
             elif key == glfw.KEY_SPACE:
                 self.b.cmd[:3] = 0
             elif key == glfw.KEY_ENTER:
@@ -80,7 +83,7 @@ class Teleop:
 
 
 def prepare_model(lite):
-    m = native_model()
+    m = native_model(tuning=True)
     if lite:
         # Only change visualization settings, not contacts or dynamics.
         m.vis.quality.shadowsize = 512
@@ -98,6 +101,7 @@ def run(lite=False, diagnose=False):
         )
     b = Robot(prepare_model(lite))
     ctl = Teleop(b)
+    panel = Panel(b.d)
     dt = b.m.opt.timestep
     print(
         f"MuJoCo {mj.__version__} | tap arrows to set velocity, Space to stop, Enter to pause.",
@@ -114,8 +118,8 @@ def run(lite=False, diagnose=False):
         b.m,
         b.d,
         key_callback=ctl.events.put,
-        show_right_ui=False,
-        show_left_ui=not lite,
+        show_right_ui=True,
+        show_left_ui=False,
     ) as view:
         with view.lock():
             view.cam.azimuth = 118
@@ -177,13 +181,16 @@ def run(lite=False, diagnose=False):
             with view.lock():
                 view.cam.lookat[:2] = b.d.qpos[:2]
                 label.pos[:] = b.d.qpos[:3] + [0, 0, 0.24]
-                label.label = ctl.label()
+                label.label = panel.status(ctl.label(), b.active)
             # GUI Reset can rewind the physics clock independently of the MPC.
             before = b.d.time
             view.sync()
             if b.d.time < before:
                 ctl.reset()
                 budget = 0.0
+            values = panel.read()
+            if values is not None:
+                b.set_tuning(values)
             if diagnose:
                 end = time.perf_counter()
                 max_wait = max(max_wait, end - started)

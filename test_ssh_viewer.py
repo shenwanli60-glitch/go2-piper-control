@@ -23,7 +23,7 @@ class StreamTest(unittest.TestCase):
         d = mj.MjData(b.m)
         p = Playback()
         a = encode(b, False, 0)
-        self.assertEqual(len(a), 228)
+        self.assertEqual(len(a), 260)
         b.d.time = 0.020
         b.d.qpos[0] = 0.01
         b.d.qpos[3:7] = [np.cos(0.1), 0, 0, np.sin(0.1)]

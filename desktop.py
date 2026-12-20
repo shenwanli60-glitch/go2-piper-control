@@ -27,9 +27,12 @@ COLORS = {
 }
 
 
-def native_model():
+def native_model(*, tuning=False):
     """Compile the existing compact display meshes as non-contact MJCF geoms."""
     root = ET.parse(MODEL / "go2.xml").getroot()
+    if tuning:
+        from tuning import add_controls
+        add_controls(root)
     assets = ET.SubElement(root, "asset")
     packed = json.loads(
         gzip.decompress(base64.b64decode((MODEL / "visual.b64").read_bytes()))
