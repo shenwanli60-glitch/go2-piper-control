@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Go2 · 四足控制台</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M3 13 20 3l17 10-8 5-9-5-9 5zm0 4 8 5v5l9 5 9-5v-2l-9 5-7-5 16-9 8 5v10l-17 9L3 30Z"
+          /></svg
+        >Go2 <span>四足控制台</span>
+      </div>
+      <div class="right">
+        <span class="badge"><i id="led"></i><b id="state">连接中</b></span
+        ><span class="sep"></span><button id="pause">Ⅱ　暂停</button><button id="reset">↺　复位</button>
+      </div>
+    </header>
+    <main>
+      <section class="viewer">
+        <canvas id="scene" aria-label="三维四足机器人仿真，可拖动旋转视角"></canvas
+        ><canvas id="overlay"></canvas>
+        <div class="tools">
+          <div class="mode"><strong id="gait">站立</strong><span id="time">0.00 s</span></div>
+          <div class="cams">
+            <button data-view="orbit" class="on">自由</button><button data-view="follow">跟随</button
+            ><button data-view="top">俯视</button>
+          </div>
+        </div>
+        <div class="tips">拖动旋转 · 滚轮缩放</div>
+        <button id="trail" class="float">轨迹　开</button>
+        <div id="notice">正在载入 Go2 模型…</div>
+      </section>
+      <aside>
+        <div class="control-title">
+          <h2>运动控制</h2>
+          <small>机身坐标系</small>
+        </div>
+        <p>按住移动，松开后减速站稳</p>
+        <div class="pad">
+          <button data-key="q"><kbd>Q</kbd><em>↶</em>左转</button>
+          <button data-key="w"><kbd>W</kbd><em>↑</em>前进</button>
+          <button data-key="e"><kbd>E</kbd><em>↷</em>右转</button>
+          <button data-key="a"><kbd>A</kbd><em>←</em>左移</button>
+          <button data-key="s"><kbd>S</kbd><em>↓</em>后退</button>
+          <button data-key="d"><kbd>D</kbd><em>→</em>右移</button>
+        </div>
+        <button id="stop">■　停止移动 <kbd>Space</kbd></button>
+        <div class="params">
+          <label
+            >平移速度 <output id="speedOut"></output
+            ><input id="speed" type="range" min="0.05" max="0.45" step=".01" value=".32"
+          /></label>
+          <label
+            >转向角速度 <output id="turnOut"></output
+            ><input id="turn" type="range" min=".1" max="1" step=".05" value=".65"
+          /></label>
+          <label
+            >机身高度 <output id="heightOut"></output
+            ><input id="height" type="range" min=".285" max=".350" step=".005" value=".320"
+          /></label>
+        </div>
+        <div class="smalltext">侧移限幅 0.28 m/s　·　支持组合按键</div>
+      </aside>
+      <section class="tele">
+        <div class="tabs">
+          <button data-tab="motion" class="active">运动状态</button
+          ><button data-tab="torques">关节力矩</button><span class="spacer"></span><small>实测值</small>
+        </div>
+        <div id="motion"></div>
+        <div id="torques" hidden></div>
+        <div class="forces">
+          <span>足端法向力</span>
+          <div id="feet"></div>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span>MuJoCo　/　仅仿真</span><span>MPC 25 Hz　·　WBC 500 Hz</span
+      ><span>求解 <b id="ms">—</b> ms　·　实时率 <b id="rt">—</b>×</span>
+    </footer>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
