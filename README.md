@@ -10,7 +10,31 @@
 
 **本机运行**　已安装仓库依赖时，在图形桌面终端进入项目目录，执行 `python go2_viewer.py`。首次使用时先在独立 Python 环境执行 `python -m pip install -r requirements.txt`。
 
-**SSH 远程运行**　在本机 Ubuntu 图形桌面新开终端，用 `ssh -X user@server` 登录可信服务器，用户名和主机名替换为自己的。已有私钥、主机别名或端口选项可以沿用。请在这个新会话中进入项目目录并激活原来的 Python 环境，然后执行以下命令。
+### SSH 远程仿真，官方 Viewer 在本机显示
+
+如果 X11 画面卡顿，可让服务器运行 MuJoCo 物理仿真、MPC 和 WBC，本机运行官方 Viewer。使用系统 SSH 传递按键和状态，无需浏览器、X11 转发、端口映射或服务器图形桌面。每次连接启动一份独立仿真，关闭本机窗口即结束这次会话。
+
+1. 先在服务器的仓库目录执行 `git pull --ff-only`，确认服务器的 Python 环境已安装 `requirements.txt`。不用另开进程运行 Viewer。
+2. 在本机 Ubuntu 图形桌面打开终端，使用同版本仓库。首次使用时执行下列命令，替换 SSH 目标、密钥和两个服务器绝对路径。如果已配置 SSH 主机别名，可直接使用别名并省略 `-i`。自定义 SSH 端口可加 `-p 端口号`。
+
+```bash
+git clone --depth 1 https://github.com/shenwanli60-glitch/go2-piper-control.git ~/go2-viewer
+cd ~/go2-viewer
+bash run_ssh.sh user@server -i ~/.ssh/id_ed25519 \
+  --repo /path/to/go2-piper-control \
+  --python /path/to/server/env/bin/python
+```
+
+以后在本机项目目录重复最后一条启动命令即可。脚本在本机仓库的 `.viewer-venv` 内安装 MuJoCo 3.3.7 和显示依赖，无需本机安装 OSQP 或 SciPy。需要 Python 3.10–3.12、venv 和可用的桌面 OpenGL 环境。密钥由系统 SSH 读取。
+
+- 服务器每秒最多约 50 帧，每帧 228 字节，约 11.4 KB/s，未计 SSH 开销。客户端对浮动基位置、姿态和关节状态做短时插值，跳过过期帧。网络往返延迟仍会影响指令响应。
+- 速度按键、暂停和复位通过 SSH 返回服务器。服务器超过 0.75 秒没有收到客户端心跳会清零运动指令。断线时关闭本次仿真。
+- 本机显示的接触由本机 MuJoCo 根据收到的状态重算。鼠标旋转和缩放在本机生效，拖拽施力、修改界面中的关节值不会传回服务器。需要施加扰动时可以在仿真主机直接运行 `go2_viewer.py`。
+- 调整前进速度用 ↑ / ↓，点按后保持当前指令，空格停车。完整按键见下表。
+
+### 通过 X11 转发服务器窗口
+
+在本机 Ubuntu 图形桌面新开终端，用 `ssh -X user@server` 登录可信服务器，用户名和主机名替换为自己的。已有私钥、主机别名或端口选项可以沿用。请在这个新会话中进入项目目录并激活原来的 Python 环境，然后执行以下命令。
 
 ```bash
 echo "$DISPLAY"

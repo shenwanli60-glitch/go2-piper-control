@@ -18,8 +18,6 @@ import glfw
 import mujoco as mj
 import numpy as np
 
-from robot import Robot, rz
-
 MODEL = Path(__file__).resolve().parent / "model"
 COLORS = {
     "black": ".08 .10 .13 1",
@@ -174,6 +172,8 @@ class Controls:
 
 
 def run():
+    from robot import Robot, rz
+
     if not glfw.init():
         raise SystemExit(
             "GLFW cannot open a display. Run from an Ubuntu desktop terminal."
@@ -270,6 +270,8 @@ def run():
 
 
 if __name__ == "__main__":
+    from robot import Robot
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check",
